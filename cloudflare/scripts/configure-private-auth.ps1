@@ -3,7 +3,8 @@
 param(
     [Parameter(Mandatory = $true)]
     [string]$WorkerUrl,
-    [string]$GoogleClientId = "630940998339-udse6kl06iur45isafkrmd53got13093.apps.googleusercontent.com"
+    [string]$GoogleClientId = "630940998339-udse6kl06iur45isafkrmd53got13093.apps.googleusercontent.com",
+    [switch]$ResetAppPassword
 )
 
 $ErrorActionPreference = "Stop"
@@ -85,11 +86,6 @@ if ($password -cne $confirmation) {
     throw "The app password confirmation did not match."
 }
 
-$googleSecretSecure = Read-Host "Google OAuth client secret" -AsSecureString
-$googleSecret = ConvertFrom-SecureInput $googleSecretSecure
-$googleSecretSecure = $null
-if (-not $googleSecret) { throw "The Google OAuth client secret is required." }
-
 $salt = Get-RandomBytes 16
 $passwordBytes = [System.Text.Encoding]::UTF8.GetBytes($password)
 $deriver = [System.Security.Cryptography.Rfc2898DeriveBytes]::new(
@@ -104,6 +100,28 @@ finally {
     [Array]::Clear($passwordBytes, 0, $passwordBytes.Length)
 }
 $passwordHashSecret = "$(ConvertTo-Base64Url $salt).$passwordHash"
+$password = $null
+$confirmation = $null
+[GC]::Collect()
+
+if ($ResetAppPassword) {
+    Set-CloudflareSecret "APP_PASSWORD_HASH" $passwordHashSecret
+    Push-Location $cloudflareDirectory
+    try {
+        & npx.cmd --yes wrangler@4.173.1 deploy
+        if ($LASTEXITCODE -ne 0) { throw "Cloudflare Worker deployment failed." }
+    }
+    finally {
+        Pop-Location
+    }
+    Write-Host "Application password updated; Google authentication and agent token were left unchanged."
+    return
+}
+
+$googleSecretSecure = Read-Host "Google OAuth client secret" -AsSecureString
+$googleSecret = ConvertFrom-SecureInput $googleSecretSecure
+$googleSecretSecure = $null
+if (-not $googleSecret) { throw "The Google OAuth client secret is required." }
 
 $apiToken = ConvertTo-Base64Url (Get-RandomBytes 48)
 $signingKey = ConvertTo-Base64Url (Get-RandomBytes 48)

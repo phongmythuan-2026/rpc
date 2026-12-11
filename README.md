@@ -53,6 +53,8 @@ Client ID mặc định đã được điền theo **KOLY Web Client** bạn g�
 
 Thay URL mẫu bằng URL Worker đã deploy. Script yêu cầu mật khẩu ứng dụng và xác nhận trước (tối thiểu 14 ký tự), sau đó mới hỏi Client Secret để tránh nhập mất secret nếu mật khẩu chưa đạt yêu cầu. Các giá trị nhập được ẩn. Script tạo token ngẫu nhiên, gửi secrets vào Wrangler, deploy Worker, rồi ghi agent config vào `win11-agent/config.json`. Mật khẩu thô không được lưu/hiển thị. Client ID có thể đổi bằng `-GoogleClientId` nếu cần.
 
+Nếu cần đổi riêng mật khẩu ứng dụng mà không thay Google secret hoặc agent token, chạy lại lệnh trên với `-ResetAppPassword`. Script sẽ cập nhật hash mật khẩu và deploy Worker.
+
 Đăng nhập trang Worker bằng mật khẩu ứng dụng trước, sau đó chọn tài khoản Google. Chỉ tài khoản Google đã xác minh `phongmythuan@gmail.com` được chấp nhận. Session tự hết hạn sau 12 giờ; nhấn **Đăng xuất** để kết thúc phiên sớm.
 
 ## 4. Cài Windows agent
