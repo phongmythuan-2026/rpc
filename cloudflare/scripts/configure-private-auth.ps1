@@ -3,8 +3,7 @@
 param(
     [Parameter(Mandatory = $true)]
     [string]$WorkerUrl,
-    [string]$GoogleClientId = "630940998339-udse6kl06iur45isafkrmd53got13093.apps.googleusercontent.com",
-    [switch]$ResetAppPassword
+    [string]$GoogleClientId = "630940998339-udse6kl06iur45isafkrmd53got13093.apps.googleusercontent.com"
 )
 
 $ErrorActionPreference = "Stop"
@@ -103,20 +102,6 @@ $passwordHashSecret = "$(ConvertTo-Base64Url $salt).$passwordHash"
 $password = $null
 $confirmation = $null
 [GC]::Collect()
-
-if ($ResetAppPassword) {
-    Set-CloudflareSecret "APP_PASSWORD_HASH" $passwordHashSecret
-    Push-Location $cloudflareDirectory
-    try {
-        & npx.cmd --yes wrangler@4.173.1 deploy
-        if ($LASTEXITCODE -ne 0) { throw "Cloudflare Worker deployment failed." }
-    }
-    finally {
-        Pop-Location
-    }
-    Write-Host "Application password updated; Google authentication and agent token were left unchanged."
-    return
-}
 
 $googleSecretSecure = Read-Host "Google OAuth client secret" -AsSecureString
 $googleSecret = ConvertFrom-SecureInput $googleSecretSecure

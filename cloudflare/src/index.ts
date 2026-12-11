@@ -165,6 +165,89 @@ async function verifyPassword(password: string, encodedHash: string): Promise<bo
   }
 }
 
+async function hashPassword(password: string): Promise<string> {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(password),
+    "PBKDF2",
+    false,
+    ["deriveBits"],
+  );
+  const derived = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", hash: "SHA-256", salt, iterations: 310_000 },
+    key,
+    256,
+  );
+  return `${base64UrlEncode(salt)}.${base64UrlEncode(new Uint8Array(derived))}`;
+}
+
+async function getAppPasswordHash(env: Env): Promise<string> {
+  const stored = await env.DB
+    .prepare("SELECT setting_value FROM auth_settings WHERE setting_key = ?")
+    .bind("app_password_hash")
+    .first<{ setting_value: string }>();
+  return stored?.setting_value || env.APP_PASSWORD_HASH || "";
+}
+
+async function hashResetToken(token: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+  return base64UrlEncode(new Uint8Array(digest));
+}
+
+async function issuePasswordResetToken(env: Env): Promise<string> {
+  const now = new Date();
+  const nowText = now.toISOString();
+  await env.DB
+    .prepare("DELETE FROM password_reset_tokens WHERE expires_at <= ? OR consumed_at IS NOT NULL")
+    .bind(nowText)
+    .run();
+
+  const token = base64UrlEncode(crypto.getRandomValues(new Uint8Array(32)));
+  const tokenHash = await hashResetToken(token);
+  const expiresAt = new Date(now.getTime() + 10 * 60 * 1000).toISOString();
+  await env.DB
+    .prepare("INSERT INTO password_reset_tokens (token_hash, expires_at) VALUES (?, ?)")
+    .bind(tokenHash, expiresAt)
+    .run();
+  return token;
+}
+
+async function hasValidPasswordResetToken(token: string, env: Env): Promise<boolean> {
+  const tokenHash = await hashResetToken(token);
+  const row = await env.DB
+    .prepare("SELECT 1 AS valid FROM password_reset_tokens WHERE token_hash = ? AND consumed_at IS NULL AND expires_at > ?")
+    .bind(tokenHash, new Date().toISOString())
+    .first<{ valid: number }>();
+  return row?.valid === 1;
+}
+
+async function consumePasswordResetToken(
+  token: string,
+  passwordHash: string,
+  env: Env,
+): Promise<boolean> {
+  const tokenHash = await hashResetToken(token);
+  const now = new Date().toISOString();
+  const consumed = await env.DB
+    .prepare(
+      "UPDATE password_reset_tokens SET consumed_at = ? WHERE token_hash = ? AND consumed_at IS NULL AND expires_at > ?",
+    )
+    .bind(now, tokenHash, now)
+    .run();
+  if (consumed.meta.changes !== 1) return false;
+
+  await env.DB
+    .prepare(
+      `INSERT INTO auth_settings (setting_key, setting_value)
+       VALUES ('app_password_hash', ?)
+       ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value`,
+    )
+    .bind(passwordHash)
+    .run();
+  return true;
+}
+
 async function hashClientAddress(request: Request, secret: string): Promise<string> {
   const address = request.headers.get("CF-Connecting-IP") ?? "unknown";
   const key = await hmacKey(secret, ["sign"]);
@@ -422,17 +505,17 @@ function loginPage(passwordAccepted: boolean): Response {
   const content = passwordAccepted
     ? `<p>Mật khẩu hợp lệ. Tiếp tục xác minh tài khoản Google được cho phép.</p><a class="button" href="/api/auth/google/start">Tiếp tục với Google</a>`
     : `<p>Cả mật khẩu và Google OAuth đều bắt buộc. Chỉ tài khoản Google đã xác minh <strong>phongmythuan@gmail.com</strong> được phép.</p>
-<form id="password-form"><label>Mật khẩu ứng dụng<input id="password" type="password" autocomplete="current-password" minlength="12" required autofocus></label><button>Kiểm tra mật khẩu</button></form>`;
+<form id="password-form"><label>Mật khẩu ứng dụng<input id="password" type="password" autocomplete="current-password" minlength="14" required autofocus></label><button>Kiểm tra mật khẩu</button></form>`;
   return new Response(
     `<!doctype html>
 <html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><title>Remote Power Control · Đăng nhập</title>
 <style>
-*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;background:#0b1220;color:#e5edf8;font-family:Inter,ui-sans-serif,system-ui,sans-serif}.card{width:min(420px,100%);padding:26px;background:#111c2e;border:1px solid #26364f;border-radius:16px;box-shadow:0 14px 40px #0003}h1{margin-top:0;font-size:1.55rem}p{color:#a9bad1;line-height:1.5}label{display:grid;gap:8px;margin:20px 0;color:#bdcbe0}input{width:100%;padding:12px;background:#0a1322;border:1px solid #354761;border-radius:9px;color:#edf4ff}button,.button{display:block;width:100%;padding:12px;border:0;border-radius:9px;background:#2874e8;color:#fff;font-weight:650;text-align:center;text-decoration:none;cursor:pointer}button:disabled{opacity:.5}#message{min-height:1.5em;color:#ff9393}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;background:#0b1220;color:#e5edf8;font-family:Inter,ui-sans-serif,system-ui,sans-serif}.card{width:min(420px,100%);padding:26px;background:#111c2e;border:1px solid #26364f;border-radius:16px;box-shadow:0 14px 40px #0003}h1{margin-top:0;font-size:1.55rem}p{color:#a9bad1;line-height:1.5}label{display:grid;gap:8px;margin:20px 0;color:#bdcbe0}input{width:100%;padding:12px;background:#0a1322;border:1px solid #354761;border-radius:9px;color:#edf4ff}button,.button{display:block;width:100%;padding:12px;border:0;border-radius:9px;background:#2874e8;color:#fff;font-weight:650;text-align:center;text-decoration:none;cursor:pointer}button:disabled{opacity:.5}.secondary{display:block;margin-top:12px;color:#a9c8ff;text-align:center}#message{min-height:1.5em;color:#ff9393}
 </style></head>
-<body><main class="card"><h1>Remote Power Control</h1>${content}<p id="message" role="status" aria-live="polite"></p></main>
+<body><main class="card"><h1>Remote Power Control</h1>${content}<a class="secondary" href="/api/auth/password-reset/google/start">Đặt lại mật khẩu bằng Google</a><p id="message" role="status" aria-live="polite"></p></main>
 <script>
 const form=document.querySelector("#password-form");if(form)form.addEventListener("submit",async event=>{event.preventDefault();const button=form.querySelector("button");button.disabled=true;const message=document.querySelector("#message");message.textContent="";try{const response=await fetch("/api/auth/password",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({password:document.querySelector("#password").value})});const result=await response.json();if(!response.ok)throw new Error(result.error||"Xác minh mật khẩu thất bại.");location.reload()}catch(error){message.textContent=error.message;button.disabled=false}});
-if(new URLSearchParams(location.search).has("login_error"))document.querySelector("#message").textContent="Đăng nhập Google thất bại hoặc tài khoản không được phép. Hãy thử lại.";
+const params=new URLSearchParams(location.search);if(params.has("login_error"))document.querySelector("#message").textContent="Đăng nhập Google thất bại hoặc tài khoản không được phép. Hãy thử lại.";if(params.has("password_reset"))document.querySelector("#message").textContent="Mật khẩu đã được đặt lại. Hãy đăng nhập bằng mật khẩu mới.";
 </script></body></html>`,
     {
       headers: {
@@ -444,8 +527,40 @@ if(new URLSearchParams(location.search).has("login_error"))document.querySelecto
   );
 }
 
+function passwordResetPage(tokenValid: boolean): Response {
+  const content = tokenValid
+    ? `<p>Đã xác minh Google. Chọn mật khẩu ứng dụng mới (ít nhất 14 ký tự).</p>
+<form id="reset-form"><label>Mật khẩu mới<input id="new-password" type="password" autocomplete="new-password" minlength="14" required autofocus></label><label>Nhập lại mật khẩu<input id="confirm-password" type="password" autocomplete="new-password" minlength="14" required></label><button>Đặt lại mật khẩu</button></form>`
+    : `<p>Liên kết đặt lại không hợp lệ hoặc đã hết hạn. Bắt đầu lại bằng tài khoản Google được phép.</p>`;
+  return new Response(
+    `<!doctype html>
+<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><title>Đặt lại mật khẩu · Remote Power Control</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;background:#0b1220;color:#e5edf8;font-family:Inter,ui-sans-serif,system-ui,sans-serif}.card{width:min(420px,100%);padding:26px;background:#111c2e;border:1px solid #26364f;border-radius:16px;box-shadow:0 14px 40px #0003}h1{margin-top:0;font-size:1.55rem}p{color:#a9bad1;line-height:1.5}label{display:grid;gap:8px;margin:20px 0;color:#bdcbe0}input{width:100%;padding:12px;background:#0a1322;border:1px solid #354761;border-radius:9px;color:#edf4ff}button,.button{display:block;width:100%;padding:12px;border:0;border-radius:9px;background:#2874e8;color:#fff;font-weight:650;text-align:center;text-decoration:none;cursor:pointer}button:disabled{opacity:.5}.secondary{display:block;margin-top:12px;color:#a9c8ff;text-align:center}#message{min-height:1.5em;color:#ff9393}
+</style></head>
+<body><main class="card"><h1>Đặt lại mật khẩu</h1>${content}<a class="secondary" href="/api/auth/password-reset/google/start">Bắt đầu lại với Google</a><p id="message" role="status" aria-live="polite"></p></main>
+<script>
+const form=document.querySelector("#reset-form");if(form)form.addEventListener("submit",async event=>{event.preventDefault();const button=form.querySelector("button");button.disabled=true;const message=document.querySelector("#message");message.textContent="";try{const response=await fetch("/api/auth/password/reset",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({password:document.querySelector("#new-password").value,confirmation:document.querySelector("#confirm-password").value})});const result=await response.json();if(!response.ok)throw new Error(result.error||"Không thể đặt lại mật khẩu.");location.assign("/?password_reset=success")}catch(error){message.textContent=error.message;button.disabled=false}});
+</script></body></html>`,
+    {
+      headers: {
+        "Cache-Control": "no-store",
+        "Content-Type": "text/html; charset=utf-8",
+        "X-Content-Type-Options": "nosniff",
+      },
+    },
+  );
+}
+
+function clearOAuthCookies(headers: Headers): void {
+  for (const name of ["rpc_oauth_state", "rpc_oauth_nonce", "rpc_pkce", "rpc_oauth_flow"]) {
+    headers.append("Set-Cookie", `${name}=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0`);
+  }
+}
+
 function clearAuthCookies(headers: Headers): void {
-  for (const name of ["rpc_password_stage", "rpc_oauth_state", "rpc_oauth_nonce", "rpc_pkce"]) {
+  clearOAuthCookies(headers);
+  for (const name of ["rpc_password_stage", "rpc_password_reset"]) {
     headers.append("Set-Cookie", `${name}=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0`);
   }
 }
@@ -455,7 +570,7 @@ function isSameOrigin(request: Request): boolean {
 }
 
 async function passwordLogin(request: Request, env: Env): Promise<Response> {
-  if (!env.APP_PASSWORD_HASH || !env.AUTH_SIGNING_KEY) {
+  if (!env.AUTH_SIGNING_KEY) {
     return json({ error: "Authentication is not fully configured" }, 503);
   }
   if (!isSameOrigin(request)) return json({ error: "Invalid request origin" }, 403);
@@ -463,8 +578,10 @@ async function passwordLogin(request: Request, env: Env): Promise<Response> {
   if (!body || typeof body.password !== "string" || body.password.length > 1024) {
     return json({ error: "Invalid password" }, 400);
   }
+  const encodedHash = await getAppPasswordHash(env);
+  if (!encodedHash) return json({ error: "Authentication is not fully configured" }, 503);
 
-  if (await verifyPassword(body.password, env.APP_PASSWORD_HASH)) {
+  if (await verifyPassword(body.password, encodedHash)) {
     const addressHash = await hashClientAddress(request, env.AUTH_SIGNING_KEY);
     await env.DB
       .prepare("DELETE FROM auth_attempts WHERE address_hash = ?")
@@ -488,13 +605,60 @@ async function passwordLogin(request: Request, env: Env): Promise<Response> {
   return json({ error: "Incorrect password" }, 401);
 }
 
-async function googleLoginStart(request: Request, env: Env): Promise<Response> {
-  const stage = cookieValue(request, "rpc_password_stage");
+async function passwordResetComplete(request: Request, env: Env): Promise<Response> {
+  if (!isSameOrigin(request)) return json({ error: "Invalid request origin" }, 403);
+  const token = cookieValue(request, "rpc_password_reset");
+  if (!token) return json({ error: "Reset authorization expired. Start again with Google." }, 401);
+
+  const body = await parseJson(request);
   if (
-    !stage ||
-    !(await verifySignedToken(stage, "password", env.AUTH_SIGNING_KEY))
+    !body ||
+    typeof body.password !== "string" ||
+    typeof body.confirmation !== "string" ||
+    body.password.length < 14 ||
+    body.password.length > 1024 ||
+    body.password !== body.confirmation
   ) {
-    return redirect(new URL("/?login_error=password", request.url).toString());
+    return json(
+      { error: "Passwords must match and contain between 14 and 1024 characters." },
+      400,
+    );
+  }
+  if (!(await hasValidPasswordResetToken(token, env))) {
+    return json({ error: "Reset authorization expired or already used. Start again with Google." }, 401);
+  }
+
+  const passwordHash = await hashPassword(body.password);
+  if (!(await consumePasswordResetToken(token, passwordHash, env))) {
+    return json({ error: "Reset authorization expired or already used. Start again with Google." }, 401);
+  }
+
+  if (env.AUTH_SIGNING_KEY) {
+    const addressHash = await hashClientAddress(request, env.AUTH_SIGNING_KEY);
+    await env.DB
+      .prepare("DELETE FROM auth_attempts WHERE address_hash = ?")
+      .bind(addressHash)
+      .run();
+  }
+
+  const response = json({ ok: true });
+  response.headers.append(
+    "Set-Cookie",
+    "rpc_password_reset=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0",
+  );
+  return response;
+}
+
+async function googleLoginStart(
+  request: Request,
+  env: Env,
+  flow: "login" | "password-reset",
+): Promise<Response> {
+  if (flow === "login") {
+    const stage = cookieValue(request, "rpc_password_stage");
+    if (!stage || !(await verifySignedToken(stage, "password", env.AUTH_SIGNING_KEY))) {
+      return redirect(new URL("/?login_error=password", request.url).toString());
+    }
   }
   if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) {
     return json({ error: "Google OAuth is not configured" }, 503);
@@ -533,6 +697,10 @@ async function googleLoginStart(request: Request, env: Env): Promise<Response> {
     "Set-Cookie",
     `rpc_pkce=${verifier}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=600`,
   );
+  response.headers.append(
+    "Set-Cookie",
+    `rpc_oauth_flow=${flow}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=600`,
+  );
   return response;
 }
 
@@ -543,7 +711,13 @@ async function googleLoginCallback(request: Request, env: Env): Promise<Response
     clearAuthCookies(response.headers);
     return response;
   };
+  const flow = cookieValue(request, "rpc_oauth_flow");
   const stage = cookieValue(request, "rpc_password_stage");
+  const validFlow =
+    flow === "password-reset" ||
+    (flow === "login" &&
+      stage !== undefined &&
+      (await verifySignedToken(stage, "password", env.AUTH_SIGNING_KEY)));
   const expectedState = cookieValue(request, "rpc_oauth_state");
   const expectedNonce = cookieValue(request, "rpc_oauth_nonce");
   const verifier = cookieValue(request, "rpc_pkce");
@@ -553,8 +727,7 @@ async function googleLoginCallback(request: Request, env: Env): Promise<Response
     !env.GOOGLE_CLIENT_ID ||
     !env.GOOGLE_CLIENT_SECRET ||
     !env.AUTH_SIGNING_KEY ||
-    !stage ||
-    !(await verifySignedToken(stage, "password", env.AUTH_SIGNING_KEY)) ||
+    !validFlow ||
     !expectedState ||
     !state ||
     !constantTimeEqual(state, expectedState) ||
@@ -590,6 +763,21 @@ async function googleLoginCallback(request: Request, env: Env): Promise<Response
       return fail();
     }
 
+    if (flow === "password-reset") {
+      const resetToken = await issuePasswordResetToken(env);
+      const response = redirect(new URL("/reset-password", request.url).toString());
+      response.headers.append(
+        "Set-Cookie",
+        `rpc_password_reset=${resetToken}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=600`,
+      );
+      clearOAuthCookies(response.headers);
+      response.headers.append(
+        "Set-Cookie",
+        "rpc_password_stage=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0",
+      );
+      return response;
+    }
+
     const session = await createSignedToken("session", env.AUTH_SIGNING_KEY, 12 * 60 * 60);
     const response = redirect(new URL("/", request.url).toString());
     response.headers.append(
@@ -615,11 +803,27 @@ export default {
         return json({ error: "Internal server error" }, 500);
       }
     }
+    if (request.method === "POST" && url.pathname === "/api/auth/password/reset") {
+      try {
+        return await passwordResetComplete(request, env);
+      } catch (error) {
+        console.error("Password reset failed", error);
+        return json({ error: "Internal server error" }, 500);
+      }
+    }
     if (request.method === "GET" && url.pathname === "/api/auth/google/start") {
       try {
-        return await googleLoginStart(request, env);
+        return await googleLoginStart(request, env, "login");
       } catch (error) {
         console.error("Google OAuth start failed", error);
+        return json({ error: "Internal server error" }, 500);
+      }
+    }
+    if (request.method === "GET" && url.pathname === "/api/auth/password-reset/google/start") {
+      try {
+        return await googleLoginStart(request, env, "password-reset");
+      } catch (error) {
+        console.error("Password reset OAuth start failed", error);
         return json({ error: "Internal server error" }, 500);
       }
     }
@@ -635,6 +839,17 @@ export default {
         );
       }
       return response;
+    }
+
+    if (request.method === "GET" && url.pathname === "/reset-password") {
+      try {
+        const token = cookieValue(request, "rpc_password_reset");
+        const tokenValid = token ? await hasValidPasswordResetToken(token, env) : false;
+        return passwordResetPage(tokenValid);
+      } catch (error) {
+        console.error("Password reset page failed", error);
+        return json({ error: "Internal server error" }, 500);
+      }
     }
 
     const isAppPage =

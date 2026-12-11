@@ -31,6 +31,17 @@ CREATE TABLE IF NOT EXISTS auth_attempts (
   window_started_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS auth_settings (
+  setting_key TEXT PRIMARY KEY,
+  setting_value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS password_reset_tokens (
+  token_hash TEXT PRIMARY KEY,
+  expires_at TEXT NOT NULL,
+  consumed_at TEXT
+);
+
 INSERT OR IGNORE INTO machines (
   machine_id, machine_name, desired_state, actual_state, sleep_delay_sec, updated_at
 ) VALUES (
