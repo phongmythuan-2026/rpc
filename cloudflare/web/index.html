@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark">
+    <title>Remote Power Control</title>
+    <style>
+      :root { color-scheme: dark; font-family: Inter, ui-sans-serif, system-ui, sans-serif; background: #0b1220; color: #e5edf8; }
+      * { box-sizing: border-box; }
+      body { margin: 0; min-height: 100vh; background: radial-gradient(ellipse at top, #172641 0, #0b1220 55%); }
+      main { width: min(940px, calc(100% - 32px)); margin: 44px auto; }
+      header { margin-bottom: 24px; }
+      h1 { margin: 0 0 8px; font-size: clamp(1.7rem, 4vw, 2.4rem); }
+      p { color: #a9bad1; line-height: 1.55; }
+      .card { background: #111c2e; border: 1px solid #26364f; border-radius: 16px; padding: 22px; margin: 16px 0; box-shadow: 0 14px 40px #0003; }
+      .row { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
+      label { display: grid; gap: 7px; color: #bdcbe0; font-size: .9rem; flex: 1 1 220px; }
+      input { width: 100%; background: #0a1322; border: 1px solid #354761; color: #edf4ff; border-radius: 9px; padding: 11px 12px; }
+      button { border: 0; border-radius: 9px; padding: 11px 16px; background: #2874e8; color: white; font-weight: 650; cursor: pointer; }
+      button:hover { filter: brightness(1.12); }
+      button:disabled { opacity: .5; cursor: wait; }
+      .danger { background: #bc3d4c; }
+      .warning { background: #986919; }
+      .muted { color: #8fa3bf; font-size: .88rem; }
+      #message { min-height: 1.5em; color: #91c6ff; }
+      #message.error { color: #ff9393; }
+      .status { display: flex; flex-wrap: wrap; gap: 10px 24px; }
+      .status strong { color: #f5f8ff; }
+      table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: .9rem; }
+      th, td { padding: 10px 8px; text-align: left; vertical-align: top; border-bottom: 1px solid #26364f; }
+      th { color: #9db1cd; font-weight: 600; }
+      td { overflow-wrap: anywhere; }
+      @media (max-width: 600px) { main { margin: 24px auto; } .card { padding: 16px; } table { font-size: .8rem; } }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>Remote Power Control</h1>
+        <p>Điều khiển máy Windows 11 đã đăng ký. WAKE giữ máy thức hoặc cho phép agent kiểm tra; SLEEP/HIBERNATE đưa máy vào trạng thái nguồn tương ứng sau thời gian chờ.</p>
+        <p><strong>Giới hạn:</strong> chỉ đánh thức máy từ Sleep/Hibernate theo Wake Timer của Windows; không bật máy đã tắt nguồn hoàn toàn. Không mở cổng inbound trên router.</p>
+      </header>
+
+      <section class="card" aria-labelledby="connection-title">
+        <h2 id="connection-title">Kết nối</h2>
+        <form id="connect-form" class="row">
+          <label>Machine ID
+            <input id="machine-id" value="win11-main" maxlength="64" required>
+          </label>
+          <button type="submit">Kết nối</button>
+          <button type="button" class="danger" id="logout">Đăng xuất</button>
+        </form>
+        <div id="message" role="status" aria-live="polite"></div>
+      </section>
+
+      <section class="card">
+        <h2>Trạng thái</h2>
+        <div id="status" class="status"><span>Chưa kết nối</span></div>
+        <p class="muted">Máy phải đang chạy agent để nhận lệnh ngay. Wake Timer cần được bật trong Windows Task Scheduler/Power Options.</p>
+      </section>
+
+      <section class="card">
+        <h2>Gửi lệnh</h2>
+        <form id="command-form">
+          <div class="row">
+            <label>Thời gian chờ trước khi ngủ (giây)
+              <input id="delay" type="number" min="5" max="3600" value="15" required>
+            </label>
+            <button type="button" id="wake">WAKE · Giữ máy thức</button>
+            <button type="button" class="warning" id="sleep">SLEEP</button>
+            <button type="button" class="danger" id="hibernate">HIBERNATE</button>
+          </div>
+        </form>
+        <p class="muted">Lệnh ngủ sẽ được agent kiểm tra lại sau thời gian chờ; lệnh WAKE trong lúc đó sẽ hủy thao tác ngủ.</p>
+      </section>
+
+      <section class="card">
+        <h2>Nhật ký gần đây</h2>
+        <div style="overflow-x:auto">
+          <table>
+            <thead><tr><th>Thời gian</th><th>Nguồn</th><th>Lệnh</th><th>Ghi chú</th></tr></thead>
+            <tbody id="logs"><tr><td colspan="4">Chưa có dữ liệu</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+    <script>
+      const machineInput = document.querySelector("#machine-id");
+      const message = document.querySelector("#message");
+      const statusBox = document.querySelector("#status");
+      const logsBox = document.querySelector("#logs");
+      let refreshTimer;
+
+      machineInput.value = sessionStorage.getItem("rpc-machine") || "win11-main";
+
+      function showMessage(text, isError = false) {
+        message.textContent = text;
+        message.classList.toggle("error", isError);
+      }
+
+      async function api(path, options = {}) {
+        const response = await fetch(path, {
+          ...options,
+          credentials: "same-origin",
+          headers: {
+            ...(options.body ? { "Content-Type": "application/json" } : {}),
+            ...options.headers,
+          },
+        });
+        if (response.status === 401) {
+          location.assign("/");
+          throw new Error("Phiên đăng nhập đã hết hạn.");
+        }
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
+        return result;
+      }
+
+      function textCell(value) {
+        const cell = document.createElement("td");
+        cell.textContent = value == null ? "" : String(value);
+        return cell;
+      }
+
+      async function refreshStatus() {
+        if (!tokenInput.value.trim()) return;
+        try {
+          const id = encodeURIComponent(machineInput.value.trim());
+          const result = await api(`/api/status?machine_id=${id}`);
+          const machine = result.machine;
+          statusBox.replaceChildren();
+          for (const [label, value] of [
+            ["Tên máy", machine.machine_name],
+            ["Trạng thái mong muốn", machine.desired_state],
+            ["Trạng thái agent báo", machine.actual_state],
+            ["Lần agent liên lạc", machine.last_seen || "Chưa kết nối"],
+          ]) {
+            const item = document.createElement("span");
+            const strong = document.createElement("strong");
+            strong.textContent = `${label}: `;
+            item.append(strong, document.createTextNode(value));
+            statusBox.append(item);
+          }
+
+          logsBox.replaceChildren();
+          if (!result.logs.length) {
+            logsBox.append(Object.assign(document.createElement("tr"), {
+              textContent: "Chưa có nhật ký",
+            }));
+          } else {
+            for (const log of result.logs) {
+              const row = document.createElement("tr");
+              row.append(textCell(log.created_at), textCell(log.source), textCell(log.action), textCell(log.note));
+              logsBox.append(row);
+            }
+          }
+          showMessage(`Đã cập nhật lúc ${new Date().toLocaleTimeString()}`);
+        } catch (error) {
+          showMessage(error.message, true);
+        }
+      }
+
+      document.querySelector("#connect-form").addEventListener("submit", async (event) => {
+        event.preventDefault();
+        sessionStorage.setItem("rpc-machine", machineInput.value.trim());
+        clearInterval(refreshTimer);
+        await refreshStatus();
+        refreshTimer = setInterval(refreshStatus, 15000);
+      });
+
+      document.querySelector("#logout").addEventListener("click", async () => {
+        await fetch("/api/logout", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+        });
+        location.assign("/");
+      });
+
+      async function sendCommand(desiredState) {
+        if (desiredState !== "WAKE" &&
+            !confirm(`Xác nhận gửi lệnh ${desiredState} đến ${machineInput.value}?`)) return;
+
+        const buttons = [...document.querySelectorAll("#wake, #sleep, #hibernate")];
+        buttons.forEach((button) => { button.disabled = true; });
+        try {
+          const result = await api("/api/command", {
+            method: "POST",
+            body: JSON.stringify({
+              machine_id: machineInput.value.trim(),
+              desired_state: desiredState,
+              source: "web-ui",
+              sleep_delay_sec: Number(document.querySelector("#delay").value),
+            }),
+          });
+          showMessage(`Đã đặt ${result.desired_state} cho ${result.machine_id}.`);
+          await refreshStatus();
+        } catch (error) {
+          showMessage(error.message, true);
+        } finally {
+          buttons.forEach((button) => { button.disabled = false; });
+        }
+      }
+
+      document.querySelector("#wake").addEventListener("click", () => sendCommand("WAKE"));
+      document.querySelector("#sleep").addEventListener("click", () => sendCommand("SLEEP"));
+      document.querySelector("#hibernate").addEventListener("click", () => sendCommand("HIBERNATE"));
+    </script>
+  </body>
+</html>

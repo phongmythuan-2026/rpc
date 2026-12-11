@@ -1,0 +1,13 @@
+name = "remote-power-control"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+
+[assets]
+directory = "./web"
+binding = "ASSETS"
+run_worker_first = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "remote-power-control"
+database_id = "e2bf2340-4adb-49c2-9b51-0c5178218229"

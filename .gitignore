@@ -1,0 +1,8 @@
+win11-agent/config.json
+win11-agent/logs/
+win11-agent/__pycache__/
+win11-agent/.venv/
+.venv/
+.dev.vars
+.wrangler/
+node_modules/

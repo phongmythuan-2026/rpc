@@ -1,0 +1,10 @@
+{
+  "api_base_url": "https://<worker-name>.<account-subdomain>.workers.dev",
+  "api_token": "REPLACE_WITH_A_LONG_RANDOM_SECRET",
+  "machine_id": "win11-main",
+  "poll_interval_sec": 8,
+  "network_retry_count": 6,
+  "network_retry_delay_sec": 5,
+  "default_sleep_delay_sec": 15,
+  "log_file": "logs/power_agent.log"
+}
