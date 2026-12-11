@@ -1,6 +1,6 @@
 # Remote Power Control
 
-Điều khiển máy Windows 11 do bạn sở hữu qua Cloudflare Worker + D1. Mã nguồn lưu trong repository GitHub private; giao diện yêu cầu cả mật khẩu ứng dụng và Google OAuth cho đúng tài khoản đã xác minh `phongmythuan@gmail.com`. Agent dùng Bearer token riêng, kết nối outbound HTTPS.
+Điều khiển máy Windows 11 do bạn sở hữu qua Cloudflare Worker + D1. Mã nguồn lưu trong repository GitHub public; giao diện vẫn yêu cầu cả mật khẩu ứng dụng và Google OAuth cho đúng tài khoản đã xác minh `phongmythuan@gmail.com`. Agent dùng Bearer token riêng, kết nối outbound HTTPS.
 
 ## Giới hạn và bảo mật
 
@@ -21,7 +21,7 @@ npm ci
 npx wrangler d1 create remote-power-control
 ```
 
-Chép `database_id` được Wrangler trả về vào `database_id` trong `wrangler.toml`, thay giá trị `REPLACE_WITH_D1_DATABASE_ID`. Áp dụng schema và deploy Worker lần đầu:
+Database `remote-power-control` đã được tạo và `database_id` đã được điền trong `wrangler.toml`. Nếu bạn tạo database khác, thay `database_id` trong file này bằng giá trị Wrangler trả về. Áp dụng schema và deploy Worker lần đầu:
 
 ```powershell
 npm run db:apply:remote
@@ -51,7 +51,7 @@ Client ID mặc định đã được điền theo **KOLY Web Client** bạn g�
 .\cloudflare\scripts\configure-private-auth.ps1 -WorkerUrl "https://remote-power-control.<workers-subdomain>.workers.dev"
 ```
 
-Thay URL mẫu bằng URL Worker đã deploy. Script tạo token ngẫu nhiên, gửi secrets vào Wrangler, deploy Worker, rồi ghi agent config vào `win11-agent/config.json`. Mật khẩu thô không được lưu/hiển thị. Client ID có thể đổi bằng `-GoogleClientId` nếu cần.
+Thay URL mẫu bằng URL Worker đã deploy. Script yêu cầu mật khẩu ứng dụng và xác nhận trước (tối thiểu 14 ký tự), sau đó mới hỏi Client Secret để tránh nhập mất secret nếu mật khẩu chưa đạt yêu cầu. Các giá trị nhập được ẩn. Script tạo token ngẫu nhiên, gửi secrets vào Wrangler, deploy Worker, rồi ghi agent config vào `win11-agent/config.json`. Mật khẩu thô không được lưu/hiển thị. Client ID có thể đổi bằng `-GoogleClientId` nếu cần.
 
 Đăng nhập trang Worker bằng mật khẩu ứng dụng trước, sau đó chọn tài khoản Google. Chỉ tài khoản Google đã xác minh `phongmythuan@gmail.com` được chấp nhận. Session tự hết hạn sau 12 giờ; nhấn **Đăng xuất** để kết thúc phiên sớm.
 

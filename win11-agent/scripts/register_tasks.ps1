@@ -3,12 +3,16 @@
 param(
     [Parameter(Mandatory = $true)]
     [string]$PythonwPath,
-    [string]$AgentPath = (Join-Path $PSScriptRoot "..\power_agent.py"),
+    [string]$AgentPath,
     [ValidateRange(5, 120)]
     [int]$WakeIntervalMinutes = 15
 )
 
 $ErrorActionPreference = "Stop"
+
+if ([string]::IsNullOrWhiteSpace($AgentPath)) {
+    $AgentPath = Join-Path $PSScriptRoot "..\power_agent.py"
+}
 
 if (-not (Test-Path -LiteralPath $PythonwPath -PathType Leaf)) {
     throw "pythonw.exe not found: $PythonwPath"
@@ -40,8 +44,15 @@ $wakeAction = New-ScheduledTaskAction `
     -Argument "`"$resolvedAgentPath`" --mode=wake-check" `
     -WorkingDirectory $workingDirectory
 $wakeTrigger = New-ScheduledTaskTrigger -Daily -At "12:00AM"
-$wakeTrigger.Repetition.Interval = "PT$($WakeIntervalMinutes)M"
-$wakeTrigger.Repetition.Duration = "PT23H59M"
+$wakeTrigger.Repetition = New-CimInstance `
+    -Namespace root/Microsoft/Windows/TaskScheduler `
+    -ClassName MSFT_TaskRepetitionPattern `
+    -ClientOnly `
+    -Property @{
+        Interval = "PT$($WakeIntervalMinutes)M"
+        Duration = "PT23H59M"
+        StopAtDurationEnd = $false
+    }
 $wakeSettings = New-ScheduledTaskSettingsSet `
     -WakeToRun `
     -ExecutionTimeLimit (New-TimeSpan -Minutes 5) `

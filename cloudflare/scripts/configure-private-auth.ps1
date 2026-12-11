@@ -66,14 +66,28 @@ if ($clientId -notmatch "^[0-9]+-[a-zA-Z0-9_-]+\.apps\.googleusercontent\.com$")
     throw "That does not look like a Google OAuth Web client ID."
 }
 
-$googleSecretSecure = Read-Host "Google OAuth client secret" -AsSecureString
 $passwordSecure = Read-Host "Choose an app password (at least 14 characters)" -AsSecureString
 $confirmSecure = Read-Host "Confirm the app password" -AsSecureString
-$googleSecret = ConvertFrom-SecureInput $googleSecretSecure
 $password = ConvertFrom-SecureInput $passwordSecure
 $confirmation = ConvertFrom-SecureInput $confirmSecure
-if ($password.Length -lt 14) { throw "The app password must contain at least 14 characters." }
-if ($password -cne $confirmation) { throw "The app password confirmation did not match." }
+$passwordSecure = $null
+$confirmSecure = $null
+if ($password.Length -lt 14) {
+    $password = $null
+    $confirmation = $null
+    [GC]::Collect()
+    throw "The app password must contain at least 14 characters."
+}
+if ($password -cne $confirmation) {
+    $password = $null
+    $confirmation = $null
+    [GC]::Collect()
+    throw "The app password confirmation did not match."
+}
+
+$googleSecretSecure = Read-Host "Google OAuth client secret" -AsSecureString
+$googleSecret = ConvertFrom-SecureInput $googleSecretSecure
+$googleSecretSecure = $null
 if (-not $googleSecret) { throw "The Google OAuth client secret is required." }
 
 $salt = Get-RandomBytes 16
@@ -120,7 +134,12 @@ $config = [ordered]@{
     default_sleep_delay_sec = 15
     log_file = "logs/power_agent.log"
 }
-$config | ConvertTo-Json | Set-Content -LiteralPath $configPath -Encoding utf8
+$configJson = $config | ConvertTo-Json
+[System.IO.File]::WriteAllText(
+    $configPath,
+    $configJson,
+    [System.Text.UTF8Encoding]::new($false)
+)
 
 $password = $null
 $confirmation = $null

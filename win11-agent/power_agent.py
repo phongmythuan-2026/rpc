@@ -21,6 +21,7 @@ from typing import Any
 AGENT_DIR = Path(__file__).resolve().parent
 CONFIG_PATH = AGENT_DIR / "config.json"
 DESIRED_STATES = {"WAKE", "SLEEP", "HIBERNATE"}
+USER_AGENT = "RemotePowerControlAgent/1.0"
 
 
 class AgentError(Exception):
@@ -76,6 +77,7 @@ def request_json(
         headers={
             "Authorization": f"Bearer {config['api_token']}",
             "Accept": "application/json",
+            "User-Agent": USER_AGENT,
             **({"Content-Type": "application/json"} if body is not None else {}),
         },
     )
