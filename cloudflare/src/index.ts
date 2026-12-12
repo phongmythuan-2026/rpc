@@ -16,6 +16,10 @@ const actualStates: ActualState[] = ["ONLINE", "SLEEPING", "HIBERNATING", "WAKIN
 const machineIdPattern = /^[a-zA-Z0-9_-]{1,64}$/;
 const passwordHashRounds = 4;
 const passwordHashIterationsPerRound = 100_000;
+const commandLogRetentionMs = 24 * 60 * 60 * 1000;
+const commandLogCleanupIntervalMs = 15 * 60 * 1000;
+let commandLogCleanupLastRun = 0;
+let commandLogCleanupPromise: Promise<void> | null = null;
 
 function json(data: unknown, status = 200): Response {
   return Response.json(data, {
@@ -374,9 +378,30 @@ async function machineExists(db: D1Database, machineId: string): Promise<boolean
   return row !== null;
 }
 
+async function cleanupExpiredCommandLogs(env: Env): Promise<void> {
+  if (Date.now() - commandLogCleanupLastRun < commandLogCleanupIntervalMs) return;
+  if (commandLogCleanupPromise) return commandLogCleanupPromise;
+
+  commandLogCleanupPromise = (async () => {
+    const cutoff = new Date(Date.now() - commandLogRetentionMs).toISOString();
+    await env.DB
+      .prepare("DELETE FROM command_logs WHERE created_at < ?")
+      .bind(cutoff)
+      .run();
+    commandLogCleanupLastRun = Date.now();
+  })();
+  try {
+    await commandLogCleanupPromise;
+  } finally {
+    commandLogCleanupPromise = null;
+  }
+}
+
 async function getStatus(request: Request, env: Env): Promise<Response> {
+  await cleanupExpiredCommandLogs(env);
   const machineId = new URL(request.url).searchParams.get("machine_id") ?? "win11-main";
   if (!isMachineId(machineId)) return json({ error: "Invalid machine_id" }, 400);
+  const logCutoff = new Date(Date.now() - commandLogRetentionMs).toISOString();
 
   const machine = await env.DB
     .prepare("SELECT * FROM machines WHERE machine_id = ?")
@@ -387,10 +412,10 @@ async function getStatus(request: Request, env: Env): Promise<Response> {
   const { results: logs } = await env.DB
     .prepare(
       `SELECT id, source, action, note, created_at
-       FROM command_logs WHERE machine_id = ?
-       ORDER BY id DESC LIMIT 20`,
+       FROM command_logs WHERE machine_id = ? AND created_at >= ?
+       ORDER BY created_at DESC, id DESC LIMIT 20`,
     )
-    .bind(machineId)
+    .bind(machineId, logCutoff)
     .all();
 
   return json({ machine, logs });
@@ -438,6 +463,7 @@ async function setCommand(request: Request, env: Env): Promise<Response> {
 }
 
 async function pollAgent(request: Request, env: Env): Promise<Response> {
+  await cleanupExpiredCommandLogs(env);
   const url = new URL(request.url);
   const machineId = url.searchParams.get("machine_id") ?? "win11-main";
   const mode = url.searchParams.get("mode");

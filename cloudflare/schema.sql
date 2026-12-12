@@ -25,6 +25,9 @@ CREATE TABLE IF NOT EXISTS command_logs (
 CREATE INDEX IF NOT EXISTS idx_command_logs_machine_created
   ON command_logs (machine_id, created_at DESC);
 
+CREATE INDEX IF NOT EXISTS idx_command_logs_created
+  ON command_logs (created_at);
+
 CREATE TABLE IF NOT EXISTS auth_attempts (
   address_hash TEXT PRIMARY KEY,
   attempts INTEGER NOT NULL,

@@ -5,6 +5,7 @@
 ## Giới hạn và bảo mật
 
 - Hỗ trợ `WAKE`, `SLEEP`, `HIBERNATE`. `WAKE` giữ máy thức hoặc cho phép Wake Timer của Windows đánh thức máy từ Sleep/Hibernate để kiểm tra lệnh.
+- Nhật ký lệnh chỉ hiển thị tối đa 24 giờ. Khi có truy cập status/agent, Worker dọn bản ghi quá hạn (tối đa một lần mỗi 15 phút cho mỗi Worker instance). Khi tài khoản Cloudflare hết hạn mức Cron Trigger, bản ghi sẽ được dọn ở request kế tiếp thay vì bằng lịch nền.
 - **Không bật máy đã tắt nguồn hoàn toàn**; không dùng Wake-on-LAN và không mở cổng inbound trên router.
 - Mật khẩu ứng dụng chỉ lưu dưới dạng hash PBKDF2-SHA256 theo 4 bước liên tiếp, mỗi bước 100.000 vòng để phù hợp giới hạn WebCrypto của Cloudflare. Hash sau khi reset được lưu trong D1; Worker secret là giá trị khởi tạo/fallback. Google OAuth client secret, token agent và khóa ký session chỉ lưu trong Worker secrets.
 - Google OAuth kiểm tra chữ ký JWT bằng Google JWKS, `aud`, `nonce`, email chính xác và `email_verified`; có PKCE/state, session 12 giờ và giới hạn 5 lần nhập sai mật khẩu mỗi IP trong 15 phút.
