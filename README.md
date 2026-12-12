@@ -6,7 +6,7 @@
 
 - Hỗ trợ `WAKE`, `SLEEP`, `HIBERNATE`. `WAKE` giữ máy thức hoặc cho phép Wake Timer của Windows đánh thức máy từ Sleep/Hibernate để kiểm tra lệnh.
 - **Không bật máy đã tắt nguồn hoàn toàn**; không dùng Wake-on-LAN và không mở cổng inbound trên router.
-- Mật khẩu ứng dụng chỉ lưu dưới dạng PBKDF2-SHA256 hash (310.000 vòng) trong Cloudflare secret. Google OAuth client secret, token agent và khóa ký session cũng chỉ lưu trong Worker secrets.
+- Mật khẩu ứng dụng chỉ lưu dưới dạng hash PBKDF2-SHA256 theo 4 bước liên tiếp, mỗi bước 100.000 vòng để phù hợp giới hạn WebCrypto của Cloudflare. Hash sau khi reset được lưu trong D1; Worker secret là giá trị khởi tạo/fallback. Google OAuth client secret, token agent và khóa ký session chỉ lưu trong Worker secrets.
 - Google OAuth kiểm tra chữ ký JWT bằng Google JWKS, `aud`, `nonce`, email chính xác và `email_verified`; có PKCE/state, session 12 giờ và giới hạn 5 lần nhập sai mật khẩu mỗi IP trong 15 phút.
 - `win11-agent/config.json` chứa token agent và đã được gitignore. Không commit file cấu hình, token hoặc `.dev.vars`.
 - Chỉ cài agent trên máy bạn quản trị. Lệnh Sleep/Hibernate làm gián đoạn phiên đang mở.

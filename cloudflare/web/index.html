@@ -124,7 +124,6 @@
       }
 
       async function refreshStatus() {
-        if (!tokenInput.value.trim()) return;
         try {
           const id = encodeURIComponent(machineInput.value.trim());
           const result = await api(`/api/status?machine_id=${id}`);

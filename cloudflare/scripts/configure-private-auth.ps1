@@ -86,19 +86,25 @@ if ($password -cne $confirmation) {
 }
 
 $salt = Get-RandomBytes 16
-$passwordBytes = [System.Text.Encoding]::UTF8.GetBytes($password)
-$deriver = [System.Security.Cryptography.Rfc2898DeriveBytes]::new(
-    $passwordBytes,
-    $salt,
-    310000,
-    [System.Security.Cryptography.HashAlgorithmName]::SHA256
-)
-try { $passwordHash = ConvertTo-Base64Url ($deriver.GetBytes(32)) }
-finally {
-    $deriver.Dispose()
-    [Array]::Clear($passwordBytes, 0, $passwordBytes.Length)
+$derivedBytes = [System.Text.Encoding]::UTF8.GetBytes($password)
+for ($round = 0; $round -lt 4; $round++) {
+    $roundSalt = New-Object byte[] ($salt.Length + 1)
+    [Array]::Copy($salt, 0, $roundSalt, 0, $salt.Length)
+    $roundSalt[$salt.Length] = [byte]$round
+    $deriver = [System.Security.Cryptography.Rfc2898DeriveBytes]::new(
+        $derivedBytes,
+        $roundSalt,
+        100000,
+        [System.Security.Cryptography.HashAlgorithmName]::SHA256
+    )
+    try { $nextBytes = $deriver.GetBytes(32) }
+    finally { $deriver.Dispose() }
+    [Array]::Clear($derivedBytes, 0, $derivedBytes.Length)
+    $derivedBytes = $nextBytes
 }
-$passwordHashSecret = "$(ConvertTo-Base64Url $salt).$passwordHash"
+try { $passwordHash = ConvertTo-Base64Url $derivedBytes }
+finally { [Array]::Clear($derivedBytes, 0, $derivedBytes.Length) }
+$passwordHashSecret = "v2.$(ConvertTo-Base64Url $salt).$passwordHash"
 $password = $null
 $confirmation = $null
 [GC]::Collect()

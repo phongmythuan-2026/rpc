@@ -14,6 +14,8 @@ type ActualState = "ONLINE" | "SLEEPING" | "HIBERNATING" | "WAKING";
 const desiredStates: DesiredState[] = ["WAKE", "SLEEP", "HIBERNATE"];
 const actualStates: ActualState[] = ["ONLINE", "SLEEPING", "HIBERNATING", "WAKING"];
 const machineIdPattern = /^[a-zA-Z0-9_-]{1,64}$/;
+const passwordHashRounds = 4;
+const passwordHashIterationsPerRound = 100_000;
 
 function json(data: unknown, status = 200): Response {
   return Response.json(data, {
@@ -138,28 +140,37 @@ async function isAuthorized(request: Request, env: Env): Promise<boolean> {
   );
 }
 
-async function verifyPassword(password: string, encodedHash: string): Promise<boolean> {
-  const [salt, expectedHash, extra] = encodedHash.split(".");
-  if (!salt || !expectedHash || extra) return false;
-  try {
-    const key = await crypto.subtle.importKey(
-      "raw",
-      new TextEncoder().encode(password),
-      "PBKDF2",
-      false,
-      ["deriveBits"],
-    );
+async function derivePasswordHash(password: string, salt: Uint8Array): Promise<Uint8Array> {
+  let input = new TextEncoder().encode(password);
+  for (let round = 0; round < passwordHashRounds; round += 1) {
+    const key = await crypto.subtle.importKey("raw", input, "PBKDF2", false, ["deriveBits"]);
+    const roundSalt = new Uint8Array(salt.length + 1);
+    roundSalt.set(salt);
+    roundSalt[salt.length] = round;
     const derived = await crypto.subtle.deriveBits(
       {
         name: "PBKDF2",
         hash: "SHA-256",
-        salt: base64UrlDecode(salt),
-        iterations: 310_000,
+        salt: roundSalt,
+        iterations: passwordHashIterationsPerRound,
       },
       key,
       256,
     );
-    return constantTimeEqual(base64UrlEncode(new Uint8Array(derived)), expectedHash);
+    input.fill(0);
+    input = new Uint8Array(derived);
+  }
+  return input;
+}
+
+async function verifyPassword(password: string, encodedHash: string): Promise<boolean> {
+  const [version, salt, expectedHash, extra] = encodedHash.split(".");
+  if (version !== "v2" || !salt || !expectedHash || extra) return false;
+  try {
+    const derived = await derivePasswordHash(password, base64UrlDecode(salt));
+    const matches = constantTimeEqual(base64UrlEncode(derived), expectedHash);
+    derived.fill(0);
+    return matches;
   } catch {
     return false;
   }
@@ -167,19 +178,10 @@ async function verifyPassword(password: string, encodedHash: string): Promise<bo
 
 async function hashPassword(password: string): Promise<string> {
   const salt = crypto.getRandomValues(new Uint8Array(16));
-  const key = await crypto.subtle.importKey(
-    "raw",
-    new TextEncoder().encode(password),
-    "PBKDF2",
-    false,
-    ["deriveBits"],
-  );
-  const derived = await crypto.subtle.deriveBits(
-    { name: "PBKDF2", hash: "SHA-256", salt, iterations: 310_000 },
-    key,
-    256,
-  );
-  return `${base64UrlEncode(salt)}.${base64UrlEncode(new Uint8Array(derived))}`;
+  const derived = await derivePasswordHash(password, salt);
+  const encoded = base64UrlEncode(derived);
+  derived.fill(0);
+  return `v2.${base64UrlEncode(salt)}.${encoded}`;
 }
 
 async function getAppPasswordHash(env: Env): Promise<string> {
